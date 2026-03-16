@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1080">
+<title>STAR WARS Mandalorian and Grogu | Cam shot</title>
+<link rel="stylesheet" href="css/main.css?v=1.67">
+</head>
+<body>
+
+<!-- ── 映像背景（黒） ── -->
+<div id="video-bg"></div>
+
+<!-- ── WebGL合成用canvas（非表示） ── -->
+<canvas id="canvas-gl" style="display:none"></canvas>
+<!-- ── 回転済みカメラ用canvas（WebGL向け、非表示） ── -->
+<canvas id="canvas-rotcam" style="display:none"></canvas>
+
+<!-- ── メインキャンバス（背景合成＋カメラ映像） ── -->
+<canvas id="canvas-main" width="1080" height="1920"></canvas>
+
+<!-- ── キャプチャ画像（イベントモード中に表示） ── -->
+<img id="capture-img" alt="capture">
+
+<!-- ── ラストメッセージ ── -->
+<img id="last-msg" src="img/last_msg.png" alt="">
+
+<!-- ── ロゴ画像（イベントモードでアニメーション） ── -->
+<img id="logo-img" src="img/bg.png" alt="logo">
+
+<!-- ── メッセージ表示 ── -->
+<div id="msg-overlay"></div>
+
+<!-- ── エラーアラート ── -->
+<div id="alert-overlay">
+  <div id="alert-box">
+    <div id="alert-text"></div>
+    <button id="alert-ok">OK</button>
+  </div>
+</div>
+
+<!-- ── 画面フラッシュ ── -->
+<div id="flash-overlay"></div>
+
+<!-- ── 設定パネル（左側） ── -->
+<div id="settings-panel">
+
+  <!-- タブヘッダー -->
+  <div class="sp-tabs">
+    <button class="sp-tab active" data-tab="camera">カメラ設定</button>
+    <button class="sp-tab"        data-tab="composite">合成設定</button>
+    <button class="sp-tab"        data-tab="dev">出力設定</button>
+  </div>
+
+  <!-- ===== カメラ設定タブ ===== -->
+  <div class="sp-tabpane" id="tab-camera">
+
+    <div class="sp-section">
+      <div class="sp-label">カメラ選択</div>
+      <select id="cam-select"><option>カメラを検索中...</option></select>
+    </div>
+
+    <div class="sp-section">
+      <button id="cam-start">カメラ開始</button>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">検出設定</div>
+      <div class="sp-row">
+        <label>照合フレーム数</label>
+        <input type="range" id="min-frames" min="1" max="30" step="1" value="5">
+        <span id="min-frames-val">5</span>
+      </div>
+      <div style="height:8px"></div>
+      <div class="sp-row">
+        <label>手首の前方つき出し</label>
+        <input type="range" id="z-thresh" min="0.05" max="0.8" step="0.01" value="0.25">
+        <span id="z-thresh-val">0.25</span>
+      </div>
+      <div class="sp-row">
+        <label>手首の下限</label>
+        <input type="range" id="y-margin" min="0" max="0.2" step="0.01" value="0.05">
+        <span id="y-margin-val">0.05</span>
+      </div>
+      <div class="sp-row">
+        <label>肘の曲げ角度</label>
+        <input type="range" id="elbow-angle" min="90" max="175" step="1" value="120">
+        <span id="elbow-angle-val">120</span>
+      </div>
+      <div style="height:8px"></div>
+      <div class="sp-row">
+        <label>掌の判定</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="use-hand" checked> する</label>
+        <span style="min-width:38px"></span>
+      </div>
+      <div class="sp-row" id="row-alternate">
+        <label>骨格と掌の判定</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="alternate-mode"> 交互に行う</label>
+        <span style="min-width:38px"></span>
+      </div>
+      <div class="sp-row" id="row-finger-thresh">
+        <label>指の開き具合</label>
+        <input type="range" id="finger-thresh" min="0.02" max="0.3" step="0.005" value="0.09">
+        <span id="finger-thresh-val">0.09</span>
+      </div>
+      <div class="sp-row" id="row-finger-up">
+        <label>掌の上向き具合</label>
+        <input type="range" id="finger-up-thresh" min="-0.3" max="0.3" step="0.01" value="-0.08">
+        <span id="finger-up-thresh-val">-0.08</span>
+      </div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">ステータス</div>
+      <div class="stat-row"><span class="stat-label">FPS</span><span class="stat-value" id="val-fps">-</span></div>
+      <div class="stat-row"><span class="stat-label">ポーズ検出</span><span class="stat-value" id="val-detected">-</span></div>
+      <div class="stat-row"><span class="stat-label">検出フレーム数</span><span class="stat-value" id="val-cont">0</span></div>
+      <div id="frame-bar-wrap">
+        <div id="frame-bar" style="width:0%">0</div>
+      </div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">検出ポーズ</div>
+      <div class="cond-row">
+        <div class="cond-icon" id="icon-vis">?</div>
+        <div class="cond-body"><div class="cond-label">手首と肘が画面内</div></div>
+      </div>
+      <div class="cond-row">
+        <div class="cond-icon" id="icon-wrist-z">?</div>
+        <div class="cond-body"><div class="cond-label">手首の前方つき出し方</div></div>
+      </div>
+      <div class="cond-row">
+        <div class="cond-icon" id="icon-wrist-y">?</div>
+        <div class="cond-body"><div class="cond-label">手首が上下範囲内</div></div>
+      </div>
+      <div class="cond-row">
+        <div class="cond-icon" id="icon-elbow">?</div>
+        <div class="cond-body"><div class="cond-label">肘の伸び方</div></div>
+      </div>
+      <div class="cond-row grayout" id="cond-hand">
+        <div class="cond-icon" id="icon-hand">?</div>
+        <div class="cond-body"><div class="cond-label">指のひらき</div></div>
+      </div>
+      <div class="cond-row grayout" id="cond-finger-up">
+        <div class="cond-icon" id="icon-finger-up">?</div>
+        <div class="cond-body"><div class="cond-label">掌の上向き具合</div></div>
+      </div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">ポーズスケルトン</div>
+      <div class="sp-row">
+        <label>スケルトン</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="skeleton-show"> 表示</label>
+        <span style="min-width:38px"></span>
+      </div>
+    </div>
+
+  </div><!-- /tab-camera -->
+
+  <!-- ===== 合成設定タブ ===== -->
+  <div class="sp-tabpane" id="tab-composite" style="display:none">
+
+    <div class="sp-section">
+      <div class="sp-label">ステータス</div>
+      <div class="stat-row"><span class="stat-label">FPS</span><span class="stat-value" id="val-fps-composite">-</span></div>
+      <div class="stat-row"><span class="stat-label">セグメンテーション</span><span class="stat-value" id="seg-status">MODNet</span></div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">Temporal Smoothing</div>
+      <div class="sp-row">
+        <label>前フレームブレンド</label>
+        <input type="range" id="temporal-alpha" min="0" max="0.95" step="0.05" value="0.3">
+        <span id="v-temporal">0.3</span>
+      </div>
+      <div style="font-size:11px;color:#666;padding:2px 0 4px">値が大きいほど安定・動きへの追従が遅くなる</div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">Edge Smoothing</div>
+      <div class="sp-row">
+        <label>エッジぼかし</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="t-edge" checked> 有効</label>
+        <span style="min-width:38px"></span>
+      </div>
+      <div class="sp-row">
+        <label>エッジぼかし半径</label>
+        <input type="range" id="e-blur" min="0" max="10" step="1" value="2">
+        <span id="e-blur-val">2</span>
+      </div>
+      <div class="sp-row">
+        <label>エッジ侵食</label>
+        <input type="range" id="e-erode" min="0" max="0.02" step="0.001" value="0.003">
+        <span id="e-erode-val">0.003</span>
+      </div>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">Background Image</div>
+      <select id="bg-select">
+        <option value="a">背景画像A</option>
+        <option value="b">背景画像B</option>
+        <option value="c">背景画像C</option>
+        <option value="d">背景画像D</option>
+      </select>
+    </div>
+
+    <div class="sp-section">
+      <div class="sp-label">Debug</div>
+      <div class="sp-row">
+        <label>マスク</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="t-dbg"> マスクのみ表示</label>
+        <span style="min-width:38px"></span>
+      </div>
+    </div>
+
+  </div><!-- /tab-composite -->
+
+  <!-- ===== 開発タブ ===== -->
+  <div class="sp-tabpane" id="tab-dev" style="display:none">
+
+    <div class="sp-section">
+      <div class="sp-label">プリンター</div>
+      <div class="sp-row" style="margin-top:6px">
+        <label>IPアドレス</label>
+        <div class="setup-ip-wrap" style="flex:1">
+          <input type="text" class="setup-ip-oct" inputmode="numeric" id="dev-ip-1" placeholder="192">
+          <span class="setup-ip-dot">.</span>
+          <input type="text" class="setup-ip-oct" inputmode="numeric" id="dev-ip-2" placeholder="168">
+          <span class="setup-ip-dot">.</span>
+          <input type="text" class="setup-ip-oct" inputmode="numeric" id="dev-ip-3" placeholder="8">
+          <span class="setup-ip-dot">.</span>
+          <input type="text" class="setup-ip-oct" inputmode="numeric" id="dev-ip-4" placeholder="55">
+        </div>
+      </div>
+      <div id="dev-ip-error" class="setup-ip-error" style="display:none">IPアドレスを正しく入力してください</div>
+      <div class="sp-row">
+        <label>QRコードのプリント</label>
+        <label style="flex:1;color:#ccc"><input type="checkbox" id="dev-print-enable"> 実行</label>
+        <span style="min-width:38px"></span>
+      </div>
+    </div>
+
+    <div id="qr-section" style="border-top: 1px solid #333; padding: 12px 16px;">
+      <div class="sp-label" style="margin-bottom:6px">QRコード</div>
+      <div id="qr-display" style="color:#555;font-size:11px;padding:10px">
+        <div id="qr-placeholder" style="width:120px;height:120px;background:#555;margin-bottom:4px"></div>
+      </div>
+    </div>
+
+    <div class="sp-section" style="border-top: 1px solid #333; margin-top: auto;">
+      <button id="console-toggle" style="width:100%">console.log</button>
+    </div>
+
+  </div><!-- /tab-dev -->
+
+</div>
+
+<!-- ── 初期設定ダイアログ 1（カメラ選択） ── -->
+<div id="setup-dialog-1" class="setup-dialog">
+  <div class="setup-box">
+    <div class="setup-title">初期設定 <span class="setup-step">1 / 2</span></div>
+    <div class="setup-desc">カメラの選択。（カメラ設定で変更可）</div>
+    <div class="setup-field">
+      <label class="setup-label">カメラ</label>
+      <select id="setup-cam-select"><option>カメラを検索中...</option></select>
+    </div>
+    <div id="setup-cam-status" class="setup-status">カメラ未起動</div>
+    <div class="setup-btns">
+      <button id="setup-cam-start">カメラ開始</button>
+      <button id="setup-1-ok" class="setup-ok" disabled>OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 初期設定ダイアログ 2（背景選択） ── -->
+<div id="setup-dialog-2" class="setup-dialog" style="display:none">
+  <div class="setup-box">
+    <div class="setup-title">初期設定 <span class="setup-step">2 / 3</span></div>
+    <div class="setup-desc">背景画像の選択。（合成設定で変更可）</div>
+    <div class="setup-field">
+      <label class="setup-label">背景画像</label>
+      <select id="setup-bg-select">
+        <option value="a">背景画像A</option>
+        <option value="b">背景画像B</option>
+        <option value="c">背景画像C</option>
+        <option value="d">背景画像D</option>
+      </select>
+    </div>
+    <div class="setup-btns">
+      <button id="setup-2-ok" class="setup-ok">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 初期設定ダイアログ 3（プリンターIPアドレス） ── -->
+<div id="setup-dialog-3" class="setup-dialog" style="display:none">
+  <div class="setup-box">
+    <div class="setup-title">初期設定 <span class="setup-step">3 / 3</span></div>
+    <div class="setup-desc">プリンター EPSON TM-m30II-H のIPアドレスの設定。</div>
+    <div class="setup-field">
+      <label class="setup-label">IP</label>
+      <div class="setup-ip-wrap">
+        <input type="text" class="setup-ip-oct" inputmode="numeric" id="setup-ip-1" placeholder="192">
+        <span class="setup-ip-dot">.</span>
+        <input type="text" class="setup-ip-oct" inputmode="numeric" id="setup-ip-2" placeholder="168">
+        <span class="setup-ip-dot">.</span>
+        <input type="text" class="setup-ip-oct" inputmode="numeric" id="setup-ip-3" placeholder="8">
+        <span class="setup-ip-dot">.</span>
+        <input type="text" class="setup-ip-oct" inputmode="numeric" id="setup-ip-4" placeholder="55">
+      </div>
+    </div>
+    <div id="setup-ip-error" class="setup-ip-error" style="visibility:hidden">IPアドレスを正しく入力してください</div>
+    <div class="setup-btns">
+      <button id="setup-3-skip" class="setup-skip">あとで設定する</button>
+      <button id="setup-3-ok" class="setup-ok">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── コンソールオーバーレイ（デバッグ用） ── -->
+<div id="console-overlay">
+  <div id="console-header">
+    <span>LOG</span>
+    <button id="console-clear">CLR</button>
+    <button id="console-close">×</button>
+  </div>
+  <div id="console-body"></div>
+</div>
+<!-- ── 設定ボタン（左下） ── -->
+<button id="btn-settings" disabled>設定</button>
+
+<script src="js/epos-2.27.0.js"></script>
+<script src="js/popmotion-11.0.5.js"></script>
+<script src="js/common_utils.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="js/config.js?v=1.67"></script>
+<script type="module" src="js/main.js?v=1.67"></script>
+</body>
+</html>
